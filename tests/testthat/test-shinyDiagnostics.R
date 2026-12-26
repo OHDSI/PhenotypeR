@@ -118,10 +118,10 @@ test_that("measurement summary plot renders without unused arguments or invalid 
   skip_if_not_installed("callr")
 
   cdm_local <- omock::mockCdmReference() |>
-    omock::mockPerson(nPerson = 50) |>
-    omock::mockObservationPeriod() |>
-    omock::mockMeasurement() |>
-    omock::mockCohort(name = "my_cohort", numberCohorts = 1)
+    omock::mockPerson(nPerson = 50, seed = 1) |>
+    omock::mockObservationPeriod(seed = 1) |>
+    omock::mockMeasurement(seed = 1) |>
+    omock::mockCohort(name = "my_cohort", numberCohorts = 1, seed = 1)
 
   db <- DBI::dbConnect(duckdb::duckdb())
   on.exit(DBI::dbDisconnect(db, shutdown = TRUE), add = TRUE)
@@ -183,7 +183,8 @@ test_that("measurement summary plot renders without unused arguments or invalid 
 
   plot_check <- callr::r(
     function(app_dir, ui_y_selected, pkg_dir) {
-      if (file.exists(file.path(pkg_dir, "DESCRIPTION"))) {
+      if (!dir.exists(file.path(pkg_dir, "Meta")) &&
+          requireNamespace("pkgload", quietly = TRUE)) {
         pkgload::load_all(pkg_dir, quiet = TRUE)
       }
       setwd(app_dir)
