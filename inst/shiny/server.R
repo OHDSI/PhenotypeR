@@ -1381,7 +1381,6 @@ server <- function(input, output, session) {
       result,
       y = input$measurement_summary_y,
       plotType = input$measurement_summary_plottype,
-      timeScale = input$measurement_summary_time_scale,
       facet = input$measurement_summary_facet,
       colour = input$measurement_summary_colour)
   })

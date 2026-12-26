@@ -935,7 +935,7 @@ ui <- fluidPage(
                                          shinyWidgets::pickerInput(
                                            inputId = "measurement_summary_y",
                                            label = "Vertical axis",
-                                           selected = c("time"),
+                                           selected = "days_between_measurements",
                                            multiple = FALSE,
                                            choices = c("days_between_measurements", "measurements_per_subject"),
                                            options = list(`actions-box` = TRUE, size = 10, `selected-text-format` = "count > 3")

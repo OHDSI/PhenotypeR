@@ -107,3 +107,137 @@ test_that("llm integration", {
 
 
 })
+
+test_that("measurement summary plot renders without unused arguments or invalid y selection", {
+  skip_on_cran()
+  skip_if_not_installed("shiny")
+  skip_if_not_installed("shinyWidgets")
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("here")
+  skip_if_not_installed("qs2")
+  skip_if_not_installed("callr")
+
+  cdm_local <- omock::mockCdmReference() |>
+    omock::mockPerson(nPerson = 50) |>
+    omock::mockObservationPeriod() |>
+    omock::mockMeasurement() |>
+    omock::mockCohort(name = "my_cohort", numberCohorts = 1)
+
+  db <- DBI::dbConnect(duckdb::duckdb())
+  on.exit(DBI::dbDisconnect(db, shutdown = TRUE), add = TRUE)
+  cdm <- CDMConnector::copyCdmTo(con = db, cdm = cdm_local,
+                                 schema = "main", overwrite = TRUE)
+
+  meas_concept <- cdm$measurement |>
+    dplyr::distinct(.data$measurement_concept_id) |>
+    utils::head(1) |>
+    dplyr::pull("measurement_concept_id")
+  cdm$my_cohort <- cdm$my_cohort |>
+    addCodelistAttribute(codelist = list("meas_code" = meas_concept),
+                         cohortName = "cohort_1")
+
+  res <- suppressWarnings(
+    codelistDiagnostics(cdm$my_cohort,
+                        measurementDiagnostics = TRUE,
+                        orphanCodeUse = FALSE,
+                        cohortCodeUse = FALSE)
+  )
+
+  app_parent_dir <- tempfile("shiny_meas_")
+  dir.create(app_parent_dir)
+  on.exit(unlink(app_parent_dir, recursive = TRUE), add = TRUE)
+
+  suppressWarnings(
+    shinyDiagnostics(result = res, directory = app_parent_dir, open = FALSE)
+  )
+  app_dir <- file.path(app_parent_dir, "PhenotypeRShiny")
+
+  # Extract default selected and choices for measurement_summary_y from ui.R
+  ui_exprs <- parse(file.path(app_dir, "ui.R"))
+  find_picker_args <- function(expr, target_id) {
+    if (!is.call(expr)) return(NULL)
+    fn_name <- paste(deparse(expr[[1]]), collapse = "")
+    if (grepl("pickerInput$", fn_name)) {
+      args <- as.list(expr)[-1]
+      if (!is.null(args$inputId) && identical(args$inputId, target_id)) {
+        return(args)
+      }
+    }
+    for (i in seq_along(expr)) {
+      found <- find_picker_args(expr[[i]], target_id)
+      if (!is.null(found)) return(found)
+    }
+    NULL
+  }
+
+  y_args <- NULL
+  for (ex in ui_exprs) {
+    y_args <- find_picker_args(ex, "measurement_summary_y")
+    if (!is.null(y_args)) break
+  }
+  expect_false(is.null(y_args))
+
+  ui_y_selected <- eval(y_args$selected, envir = baseenv())
+  ui_y_choices <- eval(y_args$choices, envir = baseenv())
+  expect_true(all(ui_y_selected %in% ui_y_choices))
+
+  plot_check <- callr::r(
+    function(app_dir, ui_y_selected, pkg_dir) {
+      if (file.exists(file.path(pkg_dir, "DESCRIPTION"))) {
+        pkgload::load_all(pkg_dir, quiet = TRUE)
+      }
+      setwd(app_dir)
+      app_env <- new.env(parent = globalenv())
+      suppressWarnings({
+        source("global.R", local = app_env)
+        source("server.R", local = app_env)
+      })
+      environment(app_env$server) <- app_env
+
+      plot_check <- NULL
+      shiny::testServer(app_env$server, {
+        session$flushReact()
+        shared_cdm_names("mock database")
+        shared_cohort_names("cohort_1")
+        session$setInputs(
+          measurement_summary_y = ui_y_selected,
+          measurement_summary_plottype = "boxplot",
+          measurement_summary_colour = "codelist_name",
+          measurement_summary_facet = "cdm_name",
+          updateMeasurementCodeUse = 1
+        )
+        session$flushReact()
+
+        p_default <- getPlotMeasurementSummary()
+        b_default <- ggplot2::ggplot_build(p_default)
+
+        session$setInputs(
+          measurement_summary_y = "measurements_per_subject",
+          measurement_summary_plottype = "densityplot"
+        )
+        session$flushReact()
+
+        p_density <- getPlotMeasurementSummary()
+        b_density <- ggplot2::ggplot_build(p_density)
+
+        plot_check <<- list(
+          default_is_ggplot = inherits(p_default, "ggplot"),
+          default_panels = length(b_default$layout$panel_params),
+          density_is_ggplot = inherits(p_density, "ggplot"),
+          density_panels = length(b_density$layout$panel_params)
+        )
+      })
+      plot_check
+    },
+    args = list(
+      app_dir = app_dir,
+      ui_y_selected = ui_y_selected,
+      pkg_dir = find.package("PhenotypeR")
+    )
+  )
+
+  expect_true(plot_check$default_is_ggplot)
+  expect_gte(plot_check$default_panels, 1L)
+  expect_true(plot_check$density_is_ggplot)
+  expect_gte(plot_check$density_panels, 1L)
+})
